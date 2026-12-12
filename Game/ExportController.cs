@@ -37,6 +37,7 @@ internal static class ExportController
             return;
         Hooks.Export.Run(Update);
         Hooks.Progress.Run(ProgressWindow.EnsureStarted);
+        Hooks.Progress.Run(ShowKeyHint);
     }
 
     private static void Update()
@@ -105,6 +106,25 @@ internal static class ExportController
             while (Next() is { } job)
                 job.Progress.Fail("Could not start the export: see the plugin log.");
         }
+    }
+
+    private static readonly ShipWatch Watch = new();
+    private static readonly System.Diagnostics.Stopwatch WatchClock = System.Diagnostics.Stopwatch.StartNew();
+    private static double _nextWatch;
+
+    /// <summary>On getting into a ship, shows which key exports it.</summary>
+    private static void ShowKeyHint()
+    {
+        double now = WatchClock.Elapsed.TotalSeconds;
+        if (_export == null || now < _nextWatch)
+            return;
+        _nextWatch = now + 0.25;
+        // The pilot stays in control of the ship while looking through the spectator camera, so coming back from it
+        // does not count as getting in again.
+        if (!Watch.Entered(FindGrid(ControlledEntity()) ?? FindGrid(_camera?.ObservedEntity), now))
+            return;
+        Log.Write("Hint: in a ship, showing the export key");
+        HintOverlay.Show(_export.Label);
     }
 
     /// <summary>The export thread: works through the queue, then ends.</summary>

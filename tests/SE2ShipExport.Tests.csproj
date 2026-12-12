@@ -26,6 +26,7 @@
     <Compile Include="..\BlueprintSettings.cs" Link="Plugin\BlueprintSettings.cs" />
     <Compile Include="..\WebPackage.cs" Link="Plugin\WebPackage.cs" />
     <Compile Include="..\LightGlow.cs" Link="Plugin\LightGlow.cs" />
+    <Compile Include="..\KeyHint.cs" Link="Plugin\KeyHint.cs" />
   </ItemGroup>
 
   <ItemGroup>

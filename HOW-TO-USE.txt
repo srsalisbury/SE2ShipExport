@@ -1,0 +1,33 @@
+SE2SHIPEXPORT - HOW TO USE
+==========================
+
+1. WHERE TO PUT THE FILES
+   Unzip everything into a folder of its own, for example C:\SE2Plugins\SE2ShipExport\
+   Not into the game's folder. Keep all the files together.
+
+2. START THE GAME WITH THE PLUGIN
+   Easiest: with Steam running, double-click launch.cmd in that folder.
+
+   Or from Steam: right-click Space Engineers 2 > Properties > General > Launch Options, and paste:
+     "-plugins:C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
+   With SE2Camera as well:
+     "-plugins:C:\SE2Plugins\SE2Camera\SE2Camera.dll;C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
+
+3. EXPORT A SHIP
+   Load a single-player world and sit in a ship's cockpit. The export key is shown for a few seconds.
+   Press it. A card on the right of the screen turns green when the files are saved.
+   They are in Documents\SE2ShipExport\<ship>_<time>\
+
+CONTROLS
+   Shift+Minus          export the ship you are flying (the - key next to 0)
+
+LOOK AT AN EXPORT
+   Double-click tools\viewer-latest.cmd: it opens the newest one in your browser.
+
+TURN IT OFF
+   Clear the Launch Options and start the game from Steam as usual.
+
+BEFORE YOU PUBLISH AN EXPORT
+   The models contain Keen Software House's content. Check Keen's terms for fan content first.
+
+More: README.md (opens in any text editor) or https://github.com/srsalisbury/SE2ShipExport

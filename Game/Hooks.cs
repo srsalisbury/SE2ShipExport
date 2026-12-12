@@ -38,9 +38,9 @@ internal static class Hooks
             ArmorReader.GeometryField = f.NeedField(collector.GetNestedType("SectorData", System.Reflection.BindingFlags.NonPublic), "GeometryData");
             f.NeedMethod(typeof(Keen.VRage.Game.Client.Armor.Systems.ArmorRenderSector), "ProcessGeometry");
         }, Export);
-        // The progress cards on the right of the screen (Avalonia overlay, UI thread). Its own feature: if the
+        // The export key hint and the progress cards on the right of the screen (Avalonia overlay, UI thread). Its own feature: if the
         // UI breaks after a game update, exports still work and report to the log only.
-        Progress = Feature.Define("Progress window", f => { }, Export);
+        Progress = Feature.Define("On-screen hint and progress", f => { }, Export);
         // Light blocks: glowing parts in the light's colour, and a glTF light each. Reads two private client
         // members (the material swapper's definition, the light renderer's HasLight); without them lights export
         // like any block.

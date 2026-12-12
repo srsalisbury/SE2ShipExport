@@ -14,8 +14,8 @@ using SE2Core;
 namespace SE2ShipExport.Game;
 
 /// <summary>
-/// The export progress cards on the right of the screen (UI thread). Each export, queued or running, has a card:
-/// overall bar, and for the running one each step with its own bar and count. Finished cards turn green (or red)
+/// The plugin's overlay (UI thread): the export key hint (HintOverlay) and the progress cards on the right of
+/// the screen. Each export, queued or running, has a card: overall bar, and for the running one each step with its own bar and count. Finished cards turn green (or red)
 /// and leave after a few seconds. New cards slide in from the right at the top of the stack; the others slide
 /// down to make room, and up when one leaves. Hidden while a game menu shows the cursor. It only reads
 /// <see cref="ExportBoard"/>: plain data the export thread writes. Code-built controls, no XAML; solid
@@ -33,6 +33,7 @@ internal static class ProgressWindow
     private static OverlayLayer? _layer;
     private static Canvas? _root;
     private static DispatcherTimer? _timer;
+    private static HintOverlay? _hint;
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly List<CardUi> Cards = new();
 
@@ -72,6 +73,7 @@ internal static class ProgressWindow
         _waiting = new SolidColorBrush(Color.FromArgb(110, 205, 208, 214));
 
         _root = new Canvas { IsHitTestVisible = false };
+        _hint = new HintOverlay(_root, _panel, _text, _accent);
         _layer.Children.Add(_root);
         // ~60 Hz while cards are on screen, for the slides. Animation times come from a clock, not tick counts,
         // so a slow tick only makes the motion less smooth, never slower.
@@ -82,9 +84,9 @@ internal static class ProgressWindow
 
     private static void Refresh()
     {
-        if (_root == null || _layer == null)
+        if (_root == null || _layer == null || _hint == null)
             return;
-        if (Cards.Count == 0 && ExportBoard.Empty)
+        if (Cards.Count == 0 && ExportBoard.Empty && !_hint.Active)
             return;   // nothing on screen: no work, no allocations
         double now = Clock.Elapsed.TotalSeconds;
         var items = ExportBoard.Current(DateTime.UtcNow);
@@ -93,6 +95,7 @@ internal static class ProgressWindow
         Size size = _top?.ClientSize ?? _layer.Bounds.Size;
         _root.Width = size.Width;
         _root.Height = size.Height;
+        _hint.Update(size, now, _root.IsVisible);
 
         // Cards that left the board slide out to the right, then go.
         foreach (CardUi c in Cards)

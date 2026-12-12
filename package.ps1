@@ -1,7 +1,7 @@
 # Builds Release and zips a package a player can run without building anything:
 #   SE2ShipExport.dll, 0Harmony.dll, BCnEncoder.dll, CommunityToolkit.HighPerformance.dll (+ their licences),
 #   launch.cmd (double-click), launch.ps1, find-game.ps1, web\ (viewer, shots page, three.js),
-#   tools\viewer-latest.cmd/.ps1, README.md, LICENSE, THIRD-PARTY-NOTICES.md, using-the-exports.md,
+#   tools\viewer-latest.cmd/.ps1, HOW-TO-USE.txt, README.md, LICENSE, THIRD-PARTY-NOTICES.md, using-the-exports.md,
 #   built-for.txt (the game build it was compiled against - the launcher won't pick an older one)
 # Output: dist\SE2ShipExport_v<version>.zip
 param([string]$Version = "1.0.0")
@@ -31,6 +31,7 @@ foreach ($t in "viewer-latest.ps1", "viewer-latest.cmd") {
     Copy-Item (Join-Path $repo "tools\$t") $toolsStage
 }
 Copy-Item (Join-Path $repo "README.md") $stage
+Copy-Item (Join-Path $repo "HOW-TO-USE.txt") $stage
 Copy-Item (Join-Path $repo "LICENSE") $stage
 Copy-Item (Join-Path $repo "THIRD-PARTY-NOTICES.md") $stage
 Copy-Item (Join-Path $repo "docs\using-the-exports.md") $stage

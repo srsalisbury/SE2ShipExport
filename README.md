@@ -23,23 +23,57 @@ It only reads the game's data. It writes nothing to your saves or to the game's 
 
 You need Windows and Space Engineers 2 from Steam. The pictures also need Microsoft Edge (part of Windows) or Chrome.
 
-1. Download `SE2ShipExport_v<version>.zip` from the [Releases page](https://github.com/srsalisbury/SE2ShipExport/releases) and unzip it anywhere. If there is
-   no release yet, [build it from source](#build-from-source).
-2. With Steam running, double-click **`launch.cmd`**. It finds the game and starts it with the plugin.
-   If it can't find Steam, run this once in PowerShell, in the unzipped folder:
-   `powershell -ExecutionPolicy Bypass -File .\find-game.ps1 -SteamDir "<folder containing steam.exe>"`
+### 1. Put the files in a folder
 
-**Starting from Steam instead:** right-click the game > Properties > Launch Options, and add
-`"-plugins:C:\full\path\to\SE2ShipExport.dll"` (with the quotes).
+Download `SE2ShipExport_v<version>.zip` from the [Releases page](https://github.com/srsalisbury/SE2ShipExport/releases). If there is no
+release yet, [build it from source](#build-from-source).
 
-**Together with another plugin**, such as SE2Camera, separate the paths with a semicolon:
-`"-plugins:C:\path\to\SE2ShipExport.dll;C:\path\to\SE2Camera.dll"`
+Unzip it into a folder of its own that you can find again, for example:
 
-**To turn it off,** start the game without the `-plugins:` option. **To uninstall,** delete the folder.
+```text
+C:\SE2Plugins\SE2ShipExport\
+    SE2ShipExport.dll        the plugin
+    launch.cmd               double-click this to play
+    web\                     the viewer and picture pages
+    ...
+```
+
+- Any folder you can write to works, but **not the game's own folder**: the plugin doesn't need to be there.
+- Keep all the files together. The plugin needs the ones next to it.
+- Unzip first. It does not work from inside the zip.
+
+### 2. Start the game with the plugin
+
+The game loads the plugin only when it is started in one of these ways.
+
+**With the launcher (easiest).** With Steam running, double-click **`launch.cmd`** in that folder. It finds the game and
+starts it with the plugin. If Windows shows a warning, choose More info > Run anyway. If the launcher can't find Steam,
+open PowerShell in the folder and run this once:
+`powershell -ExecutionPolicy Bypass -File .\find-game.ps1 -SteamDir "<folder containing steam.exe>"`
+
+**From Steam, every time.** In your Steam library, right-click Space Engineers 2 > Properties > General > Launch Options,
+and paste this, with the quotes and your own folder:
+
+```text
+"-plugins:C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
+```
+
+**Together with [SE2Camera](https://github.com/srsalisbury/SE2Camera).** Use the Launch Options, with a semicolon between the two:
+
+```text
+"-plugins:C:\SE2Plugins\SE2Camera\SE2Camera.dll;C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
+```
+
+### Turn it off, update or uninstall
+
+- **Turn it off:** clear the Launch Options and start the game from Steam as usual.
+- **Update:** close the game, then unzip the new version over the old files. Your settings are kept.
+- **Uninstall:** clear the Launch Options and delete the folder.
 
 ## Export a ship
 
-1. Load a single-player world and sit in the ship's cockpit.
+1. Load a single-player world and sit in the ship's cockpit. A line at the top of the screen names the export key and
+   fades out after a few seconds.
 2. Press **Shift+Minus**. The ship is copied at that moment, so you can leave or fly on right away.
 3. A card on the right of the screen shows the progress and turns green when the files are saved. You can export more
    ships meanwhile: up to 4 wait in line.

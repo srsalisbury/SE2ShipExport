@@ -60,7 +60,10 @@ internal sealed class Shortcut
             rest = "Keyboard::" + rest;
         if (KeyboardInputs.TryGetInputFromName(rest) is not InputId key || key.Type != InputType.Digital)
             return false;
-        string label = (shift ? "Shift+" : "") + rest["Keyboard::".Length..];
+        string name = rest["Keyboard::".Length..];
+        if (name.StartsWith("Oem", StringComparison.Ordinal))
+            name = name[3..];   // "OemMinus" is the Minus key to a player
+        string label = (shift ? "Shift+" : "") + name;
         shortcut = new Shortcut(shift, new DigitalInput(key), label);
         return true;
     }
