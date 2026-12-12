@@ -10,8 +10,6 @@ SE2SHIPEXPORT - HOW TO USE
 
    Or from Steam: right-click Space Engineers 2 > Properties > General > Launch Options, and paste:
      "-plugins:C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
-   With SE2Camera as well:
-     "-plugins:C:\SE2Plugins\SE2Camera\SE2Camera.dll;C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
 
 3. EXPORT A SHIP
    Load a single-player world and sit in a ship's cockpit. The export key is shown for a few seconds.

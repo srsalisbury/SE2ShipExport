@@ -25,8 +25,8 @@ You need Windows and Space Engineers 2 from Steam. The pictures also need Micros
 
 ### 1. Put the files in a folder
 
-Download `SE2ShipExport_v<version>.zip` from the [Releases page](https://github.com/srsalisbury/SE2ShipExport/releases). If there is no
-release yet, [build it from source](#build-from-source).
+Download `SE2ShipExport_v<version>.zip` from the [Releases page](https://github.com/srsalisbury/SE2ShipExport/releases). You can also
+[build it from source](#build-from-source).
 
 Unzip it into a folder of its own that you can find again, for example:
 
@@ -56,12 +56,6 @@ and paste this, with the quotes and your own folder:
 
 ```text
 "-plugins:C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
-```
-
-**Together with [SE2Camera](https://github.com/srsalisbury/SE2Camera).** Use the Launch Options, with a semicolon between the two:
-
-```text
-"-plugins:C:\SE2Plugins\SE2Camera\SE2Camera.dll;C:\SE2Plugins\SE2ShipExport\SE2ShipExport.dll"
 ```
 
 ### Turn it off, update or uninstall
