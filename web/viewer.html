@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ship viewer</title>
+<!--
+  Studio viewer for SE2ShipExport .glb files. Put this page next to <ship>.glb and <ship>_web.glb on a web
+  server and open viewer.html?model=<ship>.glb (phones load <ship>_web.glb automatically when it exists).
+  Options (query string):
+    model=<file.glb>   the ship (default: ship.glb)
+    web=<file.glb>     the light version for phones (default: the model name with _web)
+    full / lite        force the full or the light file
+    spin=0             start without the turntable;  speed=<rev per minute> (default 2.5)
+    bg=transparent     no backdrop (for embedding over your own page);  label=0  hide the name
+  Embed in a page:  <iframe src="viewer.html?model=MyShip.glb" style="width:100%;aspect-ratio:16/9;border:0"></iframe>
+-->
+<style>
+  :root { --fg: #e8eaee; --muted: #9aa1ad; --accent: #6aa0ff; }
+  html, body { margin: 0; height: 100%; overflow: hidden; color: var(--fg); font: 14px system-ui, -apple-system, Segoe UI, sans-serif; }
+  body { background: radial-gradient(ellipse at 50% 38%, #3a3f48 0%, #1d2026 55%, #0d0e11 100%); touch-action: none; }
+  body.transparent { background: transparent; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+  #label { position: absolute; left: 16px; bottom: 14px; font-weight: 600; letter-spacing: .02em; text-shadow: 0 1px 2px #0008; }
+  #label small { display: block; font-weight: 400; color: var(--muted); }
+  #hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); color: var(--muted); font-size: 12px;
+          transition: opacity 1s; pointer-events: none; white-space: nowrap; }
+  #spin { position: absolute; right: 12px; bottom: 10px; width: 36px; height: 36px; border-radius: 50%; border: 1px solid #ffffff30;
+          background: #00000040; color: var(--fg); cursor: pointer; font-size: 15px; backdrop-filter: blur(4px); }
+  #spin:focus-visible { outline: 2px solid var(--accent); }
+  #loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+             background: center / cover no-repeat; }
+  #bar { width: min(240px, 60vw); height: 3px; background: #ffffff20; border-radius: 2px; overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #error { color: #ff9a9a; text-align: center; padding: 0 16px; }
+  .hidden { display: none !important; }
+  @media (max-width: 600px) { #hint { bottom: auto; top: 14px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="loading"><div><div id="bar"><i></i></div><div id="error" class="hidden"></div></div></div>
+<div id="label" class="hidden"></div>
+<div id="hint">Drag to rotate · pinch or scroll to zoom</div>
+<button id="spin" title="Turntable on / off" aria-label="Turntable on / off">⟳</button>
+<!--EMBED-->
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.js';
+import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
+
+const params = new URLSearchParams(location.search);
+if (params.get('bg') === 'transparent') document.body.classList.add('transparent');
+const phone = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
+
+// ---------- renderer, camera, controls ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, phone ? 1.5 : 2));
+renderer.setClearColor(0x000000, 0);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.enablePan = false;
+controls.maxPolarAngle = Math.PI * 0.62;   // don't go far under the floor
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------- studio lighting ----------
+// An environment made of soft boxes in a bright grey room, for reflections: a big overhead box, a warm key from
+// the front left, a cool fill, and two strip lights behind for rim edges.
+// The room is bright on purpose. The game's paint is partly metallic (armor paint ~0.4 metalness, the same
+// metal/rough model as glTF), so it mirrors its surroundings tinted by the paint colour. In game that is a
+// bright sky and reads as satin paint; in a dark room every flat face mirrors black or a soft box and the paint
+// looks like tinted chrome.
+function studioEnvironment() {
+  const env = new THREE.Scene();
+  const room = new THREE.Mesh(new THREE.BoxGeometry(40, 20, 40), new THREE.MeshBasicMaterial({ color: 0xc8ccd2, side: THREE.BackSide }));
+  room.position.y = 6;
+  env.add(room);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshBasicMaterial({ color: 0x6a6660 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -3.9;
+  env.add(floor);
+  const box = (w, h, x, y, z, color, intensity) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide }));
+    m.position.set(x, y, z);
+    m.lookAt(0, 0, 0);
+    env.add(m);
+  };
+  box(14, 14, 0, 14, 0, 0xffffff, 3.2);        // overhead
+  box(7, 5, -10, 4, 8, 0xfff1e0, 5.0);         // key, warm
+  box(6, 4, 11, 2, 6, 0xdde8ff, 1.4);          // fill, cool
+  box(1.2, 10, -8, 3, -11, 0xffffff, 7.0);     // rim strips
+  box(1.2, 10, 8, 3, -11, 0xffffff, 7.0);
+  box(16, 1.5, 0, 1, 14, 0xffffff, 2.0);       // low front strip: lifts the dark paints and undersides
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const texture = pmrem.fromScene(env, 0.02).texture;
+  pmrem.dispose();
+  return texture;
+}
+scene.environment = studioEnvironment();
+// A little direct light for crisp highlights on top of the soft boxes.
+const key = new THREE.DirectionalLight(0xfff4e6, 1.4);
+key.position.set(-3, 4, 3);
+const rim = new THREE.DirectionalLight(0xcfe0ff, 1.1);
+rim.position.set(2, 2.5, -4);
+scene.add(key, rim);
+
+// ---------- turntable ----------
+const turntable = new THREE.Group();   // the ship and its shadow rotate together
+scene.add(turntable);
+let spinning = params.get('spin') !== '0';
+const speed = (parseFloat(params.get('speed')) || 2.5) * Math.PI * 2 / 60;   // rev/min -> rad/s
+let resumeAt = 0;
+const spinButton = document.getElementById('spin');
+const showSpin = () => spinButton.style.opacity = spinning ? 1 : 0.55;
+spinButton.onclick = () => { spinning = !spinning; resumeAt = 0; showSpin(); };
+showSpin();
+controls.addEventListener('start', () => { resumeAt = Infinity; document.getElementById('hint').style.opacity = 0; });
+controls.addEventListener('end', () => { resumeAt = performance.now() + 2500; });
+
+// ---------- contact shadow (rendered once from below, blurred; turns with the ship) ----------
+function contactShadow(ship, box) {
+  const size = box.getSize(new THREE.Vector3());
+  const w = size.x * 1.5, d = size.z * 1.5, height = size.y * 0.9;
+  const group = new THREE.Group();
+  group.position.y = box.min.y - size.y * 0.02;
+  turntable.add(group);
+  const res = phone ? 256 : 512;
+  const target = new THREE.WebGLRenderTarget(res, res), blurTarget = new THREE.WebGLRenderTarget(res, res);
+  target.texture.generateMipmaps = blurTarget.texture.generateMipmaps = false;
+  const geometry = new THREE.PlaneGeometry(w, d).rotateX(Math.PI / 2);
+  const plane = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: target.texture, transparent: true, opacity: 0.85, depthWrite: false }));
+  plane.renderOrder = 1;
+  plane.scale.y = -1;
+  group.add(plane);
+  const blurPlane = new THREE.Mesh(geometry);
+  blurPlane.visible = false;
+  group.add(blurPlane);
+  const cam = new THREE.OrthographicCamera(-w / 2, w / 2, d / 2, -d / 2, 0, height);
+  cam.rotation.x = Math.PI / 2;   // looking up at the ship
+  group.add(cam);
+
+  const depth = new THREE.MeshDepthMaterial();
+  depth.onBeforeCompile = s => {
+    s.uniforms.darkness = { value: 1.6 };
+    s.fragmentShader = 'uniform float darkness;\n' + s.fragmentShader.replace(
+      'gl_FragColor = vec4( vec3( 1.0 - fragCoordZ ), opacity );',
+      'gl_FragColor = vec4( vec3( 0.0 ), ( 1.0 - fragCoordZ ) * darkness );');
+  };
+  depth.depthTest = depth.depthWrite = false;
+  const hBlur = new THREE.ShaderMaterial(HorizontalBlurShader), vBlur = new THREE.ShaderMaterial(VerticalBlurShader);
+  hBlur.depthTest = vBlur.depthTest = false;
+  const blur = amount => {
+    blurPlane.visible = true;
+    blurPlane.material = hBlur; hBlur.uniforms.tDiffuse.value = target.texture; hBlur.uniforms.h.value = amount / 256;
+    renderer.setRenderTarget(blurTarget); renderer.render(blurPlane, cam);
+    blurPlane.material = vBlur; vBlur.uniforms.tDiffuse.value = blurTarget.texture; vBlur.uniforms.v.value = amount / 256;
+    renderer.setRenderTarget(target); renderer.render(blurPlane, cam);
+    blurPlane.visible = false;
+  };
+
+  const angle = turntable.rotation.y;
+  turntable.rotation.y = 0;
+  turntable.updateMatrixWorld(true);
+  plane.visible = false;
+  const background = scene.background, tone = renderer.toneMapping;
+  scene.background = null; renderer.toneMapping = THREE.NoToneMapping;
+  scene.overrideMaterial = depth;
+  renderer.setRenderTarget(target);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear();
+  renderer.render(scene, cam);
+  scene.overrideMaterial = null;
+  blur(2.5); blur(1.0);
+  renderer.setRenderTarget(null);
+  scene.background = background; renderer.toneMapping = tone;
+  plane.visible = true;
+  turntable.rotation.y = angle;
+  blurTarget.dispose();
+}
+
+// ---------- framing ----------
+// A three-quarter view from slightly above, fitting the narrower field of view (portrait phones: the
+// horizontal one). Redone on resize / rotation until the visitor moves the camera themselves.
+let framed = null, userMoved = false;
+controls.addEventListener('start', () => userMoved = true);
+function frame() {
+  if (!framed) return;
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const fit = camera.aspect < 1 ? 0.9 : 0.72;   // long, flat ships: the bounding sphere is generous
+  const dist = framed.radius / Math.sin(Math.min(vFov, hFov) / 2) * fit;
+  controls.target.copy(framed.center);
+  camera.position.copy(framed.center).add(new THREE.Vector3(0.75, 0.38, 1).normalize().multiplyScalar(dist));
+  controls.maxDistance = dist * 2.5;
+  controls.update();
+}
+addEventListener('resize', () => { if (!userMoved) frame(); });
+
+// ---------- loading ----------
+const bar = document.querySelector('#bar i');
+// The plugin's web folder has a still of the ship (poster.jpg) to show until the model is ready.
+if (document.body.dataset.poster)
+  document.getElementById('loading').style.backgroundImage = `url("${document.body.dataset.poster}")`;
+function fail(message) {
+  document.getElementById('bar').classList.add('hidden');
+  const e = document.getElementById('error');
+  e.textContent = message;
+  e.classList.remove('hidden');
+}
+
+function show(gltf, name) {
+  const ship = gltf.scene;
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  ship.traverse(o => {
+    // The ship's own lights: a soft local glow, never a floodlight (exports before 2026-12-06 had them ~40x too bright).
+    if (o.isLight) { o.intensity = Math.min(o.intensity, 2.5); if (o.distance) o.distance = Math.min(o.distance, 8); }
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      for (const k of ['map', 'normalMap', 'metalnessMap', 'roughnessMap', 'emissiveMap'])
+        if (m[k]) m[k].anisotropy = maxAniso;   // keeps the armor lines crisp at grazing angles
+      if (m.emissiveMap) m.emissiveIntensity = 1.6;
+    }
+  });
+
+  // Centre on the turntable, sitting on the floor.
+  const box = new THREE.Box3().setFromObject(ship);
+  const centre = box.getCenter(new THREE.Vector3());
+  ship.position.sub(new THREE.Vector3(centre.x, box.min.y, centre.z));
+  turntable.add(ship);
+  const placed = new THREE.Box3().setFromObject(ship);
+  const sphere = placed.getBoundingSphere(new THREE.Sphere());
+  contactShadow(ship, placed);
+
+  framed = sphere;
+  frame();
+  const r = sphere.radius;
+  camera.near = r / 100; camera.far = r * 30; camera.updateProjectionMatrix();
+  controls.minDistance = r * 0.6;
+
+  // Scale the lights to the ship.
+  key.position.multiplyScalar(r); rim.position.multiplyScalar(r);
+
+  document.getElementById('loading').classList.add('hidden');
+  if (params.get('label') !== '0' && name) {
+    const label = document.getElementById('label');
+    let shown = name;
+    try { shown = decodeURIComponent(name); } catch { }
+    label.textContent = shown.replace(/(_web)?\.glb$/i, '').replace(/_\d{8}_\d{6}.*$/, '');
+    label.classList.remove('hidden');
+  }
+}
+
+const loader = new GLTFLoader();
+const progress = e => { if (e.lengthComputable) bar.style.width = `${(e.loaded / e.total) * 100}%`; };
+const embedded = document.getElementById('glb');
+if (embedded) {
+  // Pages made by viewer-latest.ps1 carry the ship inside them (opens with a double-click, no server).
+  const bytes = Uint8Array.from(atob(embedded.textContent.trim()), c => c.charCodeAt(0));
+  loader.parse(bytes.buffer, '', g => show(g, embedded.dataset.name), e => fail(`Could not read the ship: ${e.message || e}`));
+} else {
+  const full = params.get('model') || document.body.dataset.model || 'ship.glb';
+  const light = params.get('web') || full.replace(/\.glb$/i, '_web.glb');
+  const wantLight = params.has('lite') || (phone && !params.has('full'));
+  const load = url => new Promise((ok, no) => loader.load(url, ok, progress, no));
+  (wantLight ? load(light).catch(() => load(full)) : load(full))
+    .then(g => show(g, full))
+    .catch(e => fail(location.protocol === 'file:'
+      ? 'Browsers block loading files from disk: put the page on a web server, or use tools\\viewer-latest.cmd.'
+      : `Could not load ${full}: ${e.message || e}`));
+}
+
+// Drop a .glb on the page to look at it.
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', async e => {
+  e.preventDefault();
+  const f = [...e.dataTransfer.files].find(f => /\.glb$/i.test(f.name));
+  if (!f) return;
+  turntable.clear();
+  key.position.set(-3, 4, 3); rim.position.set(2, 2.5, -4);
+  loader.parse(await f.arrayBuffer(), '', g => show(g, f.name), err => fail(String(err)));
+});
+
+// ---------- loop ----------
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (spinning && performance.now() > resumeAt) turntable.rotation.y += speed * dt;
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

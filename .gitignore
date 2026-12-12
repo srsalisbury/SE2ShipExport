@@ -1,0 +1,9 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.log
+TestResults/
+# this PC's game folder, written by the build
+Game2Dir.local.props

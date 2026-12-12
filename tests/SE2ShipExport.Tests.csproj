@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- The plugin's plain-C# files only (no game references). -->
+  <ItemGroup>
+    <Compile Include="..\ShipModel.cs" Link="Plugin\ShipModel.cs" />
+    <Compile Include="..\ObjWriter.cs" Link="Plugin\ObjWriter.cs" />
+    <Compile Include="..\Dds.cs" Link="Plugin\Dds.cs" />
+    <Compile Include="..\Png.cs" Link="Plugin\Png.cs" />
+    <Compile Include="..\PaintBaker.cs" Link="Plugin\PaintBaker.cs" />
+    <Compile Include="..\MaterialBuilder.cs" Link="Plugin\MaterialBuilder.cs" />
+    <Compile Include="..\ArmorBuilder.cs" Link="Plugin\ArmorBuilder.cs" />
+    <Compile Include="..\TextureDedupe.cs" Link="Plugin\TextureDedupe.cs" />
+    <Compile Include="..\Jpeg.cs" Link="Plugin\Jpeg.cs" />
+    <Compile Include="..\GlbWriter.cs" Link="Plugin\GlbWriter.cs" />
+    <Compile Include="..\WorkerPool.cs" Link="Plugin\WorkerPool.cs" />
+    <Compile Include="..\ExportProgress.cs" Link="Plugin\ExportProgress.cs" />
+    <Compile Include="..\BuildStage.cs" Link="Plugin\BuildStage.cs" />
+    <Compile Include="..\ShotRenderer.cs" Link="Plugin\ShotRenderer.cs" />
+    <Compile Include="..\BlueprintSettings.cs" Link="Plugin\BlueprintSettings.cs" />
+    <Compile Include="..\WebPackage.cs" Link="Plugin\WebPackage.cs" />
+    <Compile Include="..\LightGlow.cs" Link="Plugin\LightGlow.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="BCnEncoder.Net" Version="2.3.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Draws an export's blueprint again (new title-block settings, a fixed shots.html) without the game:
+       tools\redraw-blueprint.cmd "<export folder>". Plain .NET, no game references. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>redraw-blueprint</AssemblyName>
+    <RootNamespace>SE2ShipExport</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\ShotRenderer.cs" Link="Plugin\ShotRenderer.cs" />
+    <Compile Include="..\..\BlueprintSettings.cs" Link="Plugin\BlueprintSettings.cs" />
+  </ItemGroup>
+
+</Project>

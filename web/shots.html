@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ship shots</title>
+<!--
+  Render page for SE2ShipExport. The plugin opens it in a hidden (headless) Edge or Chrome from its own
+  localhost-only server after an export, and the page sends back the images:
+    studio_hero.png, poster.jpg      the viewer's studio look (poster = the web page's loading image)
+    ortho_front/back/left/right/top.png   orthographic views on a transparent background
+    blueprint.png                    top, side, front and isometric views with dimensions and a title block
+  Endpoints (all on the same server): GET info.json, model.glb, three/...; POST shot/<file>, progress, log, done.
+  The ship is oriented by the exporter: front +Z, up +Y, its left side +X.
+-->
+<style>html, body { margin: 0; background: #000; }</style>
+<script type="importmap">
+{ "imports": { "three": "./three/three.module.js", "three/addons/": "./three/addons/" } }
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const post = (path, body) => fetch(path, { method: 'POST', body });
+const log = message => post('log', String(message));
+let finished = false;
+const finish = status => { if (!finished) { finished = true; post('done', status); } };
+addEventListener('error', e => { log(`error: ${e.message}`); finish('error'); });
+addEventListener('unhandledrejection', e => { log(`error: ${e.reason?.stack || e.reason}`); finish('error'); });
+
+const info = await (await fetch('info.json')).json();
+const SHOTS = ['studio_hero.png', 'poster.jpg',
+  'ortho_front.png', 'ortho_back.png', 'ortho_left.png', 'ortho_right.png', 'ortho_top.png', 'blueprint.png'];
+let done = 0;
+const progress = () => post(`progress?done=${done}&total=${SHOTS.length}`);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+async function send(name, canvas = renderer.domElement) {
+  const jpeg = name.endsWith('.jpg');
+  const blob = await new Promise(ok => canvas.toBlob(ok, jpeg ? 'image/jpeg' : 'image/png', 0.88));
+  await post(`shot/${name}`, blob);
+  done++;
+  await progress();
+}
+
+// ---------- the ship ----------
+await progress();
+const gltf = await new GLTFLoader().loadAsync('model.glb');
+const ship = gltf.scene;
+const scene = new THREE.Scene();
+ship.updateMatrixWorld(true);
+scene.add(ship);
+const box = new THREE.Box3().setFromObject(ship);
+const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
+const sphere = box.getBoundingSphere(new THREE.Sphere());
+const r = sphere.radius;
+const materials = [];
+ship.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (!materials.includes(m)) materials.push(m); });
+const shipLights = [];
+ship.traverse(o => { if (o.isLight) shipLights.push(o); });
+log(`model: ${size.x.toFixed(1)} x ${size.y.toFixed(1)} x ${size.z.toFixed(1)} m, ${materials.length} materials, ${shipLights.length} lights`);
+
+// ---------- look ----------
+// The viewer's studio room (see viewer.html for why it is bright), as an environment map.
+function studioEnvironment() {
+  const env = new THREE.Scene();
+  const room = new THREE.Mesh(new THREE.BoxGeometry(40, 20, 40), new THREE.MeshBasicMaterial({ color: 0xc8ccd2, side: THREE.BackSide }));
+  room.position.y = 6;
+  env.add(room);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshBasicMaterial({ color: 0x6a6660 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -3.9;
+  env.add(floor);
+  const panel = (w, h, x, y, z, color, intensity) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide }));
+    m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m);
+  };
+  panel(14, 14, 0, 14, 0, 0xffffff, 3.2);
+  panel(7, 5, -10, 4, 8, 0xfff1e0, 5.0);
+  panel(6, 4, 11, 2, 6, 0xdde8ff, 1.4);
+  panel(1.2, 10, -8, 3, -11, 0xffffff, 7.0);
+  panel(1.2, 10, 8, 3, -11, 0xffffff, 7.0);
+  panel(16, 1.5, 0, 1, 14, 0xffffff, 2.0);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const texture = pmrem.fromScene(env, 0.02).texture;
+  pmrem.dispose();
+  return texture;
+}
+const studioEnv = studioEnvironment();
+
+function gradient(inner, outer, cx = 0.5, cy = 0.4) {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 576;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(c.width * cx, c.height * cy, 0, c.width * cx, c.height * cy, c.width * 0.75);
+  grad.addColorStop(0, inner); grad.addColorStop(1, outer);
+  g.fillStyle = grad; g.fillRect(0, 0, c.width, c.height);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const rig = new THREE.Group();   // the look's own lights, scaled to the ship
+scene.add(rig);
+function dir(color, intensity, x, y, z) {
+  const l = new THREE.DirectionalLight(color, intensity);
+  l.position.set(x, y, z).multiplyScalar(r).add(centre);
+  l.target.position.copy(centre);
+  rig.add(l, l.target);
+}
+
+function studio() {
+  rig.clear();
+  scene.environment = studioEnv;
+  scene.background = null;
+  for (const m of materials) {
+    if (m.emissiveMap) m.emissiveIntensity = 1.6;
+    m.needsUpdate = true;
+  }
+  // The ship's own lights stay off: the glowing parts show their colour, and the studio lights the hull.
+  for (const l of shipLights) l.visible = false;
+  renderer.toneMappingExposure = 1.1;
+  dir(0xfff4e6, 1.4, -3, 4, 3);
+  dir(0xcfe0ff, 1.1, 2, 2.5, -4);
+}
+
+// ---------- cameras ----------
+function perspective(w, h, from, fov = 32, fit = 0.78) {
+  const camera = new THREE.PerspectiveCamera(fov, w / h, r / 100, r * 30);
+  const vFov = THREE.MathUtils.degToRad(fov), hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const dist = r / Math.sin(Math.min(vFov, hFov) / 2) * fit;
+  camera.position.copy(centre).add(new THREE.Vector3(...from).normalize().multiplyScalar(dist));
+  camera.lookAt(centre);
+  return camera;
+}
+
+// Orthographic view along an axis: right and up are the image's directions (world units fill the frame).
+function ortho(view) {
+  const v = {
+    front: { eye: [0, 0, 1], up: [0, 1, 0], w: size.x, h: size.y },
+    back:  { eye: [0, 0, -1], up: [0, 1, 0], w: size.x, h: size.y },
+    left:  { eye: [1, 0, 0], up: [0, 1, 0], w: size.z, h: size.y },
+    right: { eye: [-1, 0, 0], up: [0, 1, 0], w: size.z, h: size.y },
+    top:   { eye: [0, 1, 0], up: [1, 0, 0], w: size.z, h: size.x },   // nose to the right, like the side view
+  }[view];
+  const camera = new THREE.OrthographicCamera(-v.w / 2, v.w / 2, v.h / 2, -v.h / 2, 0, r * 4);
+  camera.up.set(...v.up);
+  camera.position.copy(centre).add(new THREE.Vector3(...v.eye).multiplyScalar(r * 2));
+  camera.lookAt(centre);
+  return { camera, w: v.w, h: v.h };
+}
+
+// An isometric-style view from the front left and above, fitted to a w x h px box (its own scale).
+function isometric(w, h) {
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, r * 4);
+  camera.position.copy(centre).addScaledVector(new THREE.Vector3(1, 0.8, 1).normalize(), r * 2);
+  camera.lookAt(centre);
+  camera.updateMatrixWorld();
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+    const p = new THREE.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  let hw = (x1 - x0) / 2 / 0.96, hh = (y1 - y0) / 2 / 0.96;
+  if (hw / hh > w / h) hh = hw * h / w; else hw = hh * w / h;
+  camera.left = cx - hw; camera.right = cx + hw; camera.top = cy + hh; camera.bottom = cy - hh;
+  camera.updateProjectionMatrix();
+  return camera;
+}
+
+function render(camera, w, h) {
+  renderer.setSize(w, h, false);
+  renderer.render(scene, camera);
+}
+
+// ---------- studio ----------
+studio();
+scene.background = gradient('#3a3f48', '#0d0e11', 0.5, 0.38);
+render(perspective(2560, 1440, [0.75, 0.38, 1]), 2560, 1440);
+await send('studio_hero.png');
+render(perspective(1600, 900, [0.75, 0.38, 1]), 1600, 900);
+await send('poster.jpg');
+
+// ---------- orthographic ----------
+scene.background = null;
+renderer.setClearColor(0x000000, 0);
+for (const view of ['front', 'back', 'left', 'right', 'top']) {
+  const o = ortho(view);
+  const margin = 1.06, longest = 2048;
+  const k = longest / (Math.max(o.w, o.h) * margin);
+  o.camera.left *= margin; o.camera.right *= margin; o.camera.top *= margin; o.camera.bottom *= margin;
+  o.camera.updateProjectionMatrix();
+  render(o.camera, Math.round(o.w * margin * k), Math.round(o.h * margin * k));
+  await send(`ortho_${view}.png`);
+}
+
+// ---------- blueprint ----------
+await blueprint();
+finish('ok');
+
+async function blueprint() {
+  const BG = '#0f3a6e', GRID = 'rgba(160,200,255,0.10)', GRID_MAJOR = 'rgba(160,200,255,0.22)', INK = '#eaf3ff';
+  const INK_RGB = [0xea, 0xf3, 0xff], FAR_RGB = [0x13, 0x47, 0x82], NEAR_RGB = [0x2c, 0x6e, 0xb8];
+  rig.clear();
+  scene.environment = null;
+  scene.background = null;
+  for (const l of shipLights) l.visible = false;
+  renderer.toneMapping = THREE.NoToneMapping;
+
+  // An engineering drawing: lines only for the outline, steps in depth, creases in the surface and the edges of
+  // functional blocks, never along every armor block's edges or between paints. Each view is rendered as flat
+  // region ids, depth and surface direction, and the edges are found in those images.
+  const meshes = [];
+  ship.traverse(o => { if (o.isMesh) meshes.push(o); });
+  const original = new Map(meshes.map(m => [m, m.material]));
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 16;
+  const pg = probe.getContext('2d', { willReadFrequently: true });
+  const imageColour = new Map();
+  function averageColour(image) {
+    if (!image) return [1, 1, 1];
+    if (!imageColour.has(image)) {
+      let rgb = [1, 1, 1];
+      try {
+        pg.clearRect(0, 0, 16, 16);
+        pg.drawImage(image, 0, 0, 16, 16);
+        const d = pg.getImageData(0, 0, 16, 16).data;
+        const s = [0, 0, 0]; let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 127) { s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; n++; }
+        if (n) rgb = s.map(v => v / n / 255);
+      } catch { /* unreadable image: treat as white */ }
+      imageColour.set(image, rgb);
+    }
+    return imageColour.get(image);
+  }
+  const groups = [], groupOf = new Map();
+  function colourGroup(m) {
+    if (!groupOf.has(m)) {
+      const base = m.color ? m.color.getRGB({}, THREE.SRGBColorSpace) : { r: 1, g: 1, b: 1 };
+      const t = averageColour(m.map?.image);
+      const c = [base.r * t[0], base.g * t[1], base.b * t[2]];
+      let id = groups.findIndex(g => Math.hypot(g[0] - c[0], g[1] - c[1], g[2] - c[2]) < 0.09);
+      if (id < 0) { id = groups.length; groups.push(c); }
+      groupOf.set(m, id);
+    }
+    return groupOf.get(m);
+  }
+  // Regions: all armor is one region (paint doesn't draw lines); every other block (batteries, thrusters,
+  // gyros...) is its own region, so it keeps its outline even where it sits flush with the hull, split inside by
+  // its parts' approximate colours. Each block is a node under the model's root.
+  const root = ship.children.length === 1 ? ship.children[0] : ship;
+  const blockOf = new Map();
+  for (const mesh of meshes) {
+    let o = mesh;
+    while (o.parent && o.parent !== root) o = o.parent;
+    blockOf.set(mesh, o);
+  }
+  const isArmor = m => m.name?.startsWith('Armor_');
+  // Cut-out materials (glass, decals, trims, lettering: alpha mask from the colour texture) keep their holes in
+  // every pass, as in the studio render; drawn solid, a decal's whole rectangle hides the edges behind it.
+  const masked = m => m.alphaTest > 0 && m.map;
+  const cutout = m => masked(m) ? { map: m.map, alphaTest: m.alphaTest } : {};
+  const regionIds = new Map(), regionMaterials = new Map();
+  function regionMaterial(m, mesh) {
+    const key = isArmor(m) ? 'armor' : `${blockOf.get(mesh).id}:${colourGroup(m)}`;
+    if (!regionIds.has(key)) regionIds.set(key, regionIds.size);
+    const cacheKey = masked(m) ? `${key}|${m.uuid}` : key;
+    if (!regionMaterials.has(cacheKey)) {
+      const id = regionIds.get(key);
+      const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, ...cutout(m) });
+      // Exact bytes in a render target: red is never 0, so a drawn pixel always differs from the empty background.
+      mat.color.setRGB((id % 255 + 1) / 255, (Math.floor(id / 255) % 256) / 255, Math.floor(id / 65280) / 255, THREE.LinearSRGBColorSpace);
+      // The texture only decides where the surface is; the output is the id alone.
+      mat.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n\tdiffuseColor.rgb = diffuse;'); };
+      mat.customProgramCacheKey = () => 'blueprint-region';
+      regionMaterials.set(cacheKey, mat);
+    }
+    return regionMaterials.get(cacheKey);
+  }
+  const depthMaterials = new Map();
+  const depthMaterial = m => {
+    const k = masked(m) ? m.uuid : '';
+    if (!depthMaterials.has(k))
+      depthMaterials.set(k, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, ...cutout(m) }));
+    return depthMaterials.get(k);
+  };
+  // Surface direction, for creases: hard body lines and the edges of slopes. Flat seams between blocks have the
+  // same direction on both sides, so they draw nothing. Geometry normals only, armor included: normal maps (armor
+  // panel lines and rivets, block surface detail) would draw as noise. MeshNormalMaterial can't cut out, so cut-out
+  // materials use a standard material that outputs the same packed view-space normal.
+  const normalMaterials = new Map([['', new THREE.MeshNormalMaterial({ side: THREE.DoubleSide })]]);
+  const normalMaterial = m => {
+    const k = masked(m) ? m.uuid : '';
+    if (!normalMaterials.has(k)) {
+      const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...cutout(m) });
+      mat.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n\tgl_FragColor = vec4( packNormalToRGB( normal ), 1.0 );'); };
+      mat.customProgramCacheKey = () => 'blueprint-normal';
+      normalMaterials.set(k, mat);
+    }
+    return normalMaterials.get(k);
+  };
+  // Stickers, lettering and buttons are printed on surfaces, not shape: left out, so the surface under them shows.
+  // (The trims and parts atlases stay: they are edge strips and greebles.)
+  const printed = m => /^Atlas(Font|Button|Decal_Stickers)/.test(m.name || '');
+  const hidden = new THREE.MeshBasicMaterial({ visible: false });
+  const usePass = pass => {
+    for (const [mesh, m] of original) {
+      const draw = pass === 'id' ? x => regionMaterial(x, mesh) : pass === 'normal' ? normalMaterial : depthMaterial;
+      const pick = x => printed(x) ? hidden : draw(x);
+      mesh.material = Array.isArray(m) ? m.map(pick) : pick(m);
+    }
+  };
+
+  // Refits an orthographic camera to the ship's silhouette (a box fit leaves a tapered ship small in its frame).
+  function tighten(camera, aspect) {
+    const W2 = 512, H2 = Math.max(16, Math.round(512 / aspect));
+    const target = new THREE.WebGLRenderTarget(W2, H2), ids = new Uint8Array(W2 * H2 * 4);
+    renderer.setRenderTarget(target);
+    usePass('id');
+    renderer.setClearColor(0x000000, 0);
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, W2, H2, ids);
+    renderer.setRenderTarget(null);
+    target.dispose();
+    let x0 = W2, x1 = -1, y0 = H2, y1 = -1;
+    for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++)
+      if (ids[(y * W2 + x) * 4 + 3] >= 128) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    if (x1 < 0) return camera;
+    const sx = (camera.right - camera.left) / W2, sy = (camera.top - camera.bottom) / H2;
+    const l = camera.left + (x0 - 1) * sx, r_ = camera.left + (x1 + 2) * sx, b = camera.bottom + (y0 - 1) * sy, t = camera.bottom + (y1 + 2) * sy;
+    const cx = (l + r_) / 2, cy = (b + t) / 2;
+    let hw = (r_ - l) / 2 / 0.94, hh = (t - b) / 2 / 0.94;
+    if (hw / hh > aspect) hh = hw / aspect; else hw = hh * aspect;
+    camera.left = cx - hw; camera.right = cx + hw; camera.top = cy + hh; camera.bottom = cy - hh;
+    camera.updateProjectionMatrix();
+    return camera;
+  }
+
+  const SS = 2;   // supersampling, for smooth lines
+  const UNPACK = [255 / 256 / 16777216, 255 / 256 / 65536, 255 / 256 / 256, 255 / 256].map(f => f / 255);
+  // Each view is framed tight on the ship, so its extreme ends (a flat nose tip, the tail) touch the frame. A few
+  // pixels of empty margin all round let the outline find the background there too; the caller draws the
+  // result PAD px up and left of the view's rectangle.
+  const PAD = 4;
+  function drawView(camera, w, h) {
+    const ux = (camera.right - camera.left) / w, uy = (camera.top - camera.bottom) / h;
+    camera.left -= PAD * ux; camera.right += PAD * ux; camera.bottom -= PAD * uy; camera.top += PAD * uy;
+    camera.updateProjectionMatrix();
+    w += 2 * PAD; h += 2 * PAD;
+    const W2 = w * SS, H2 = h * SS, n = W2 * H2;
+    const target = new THREE.WebGLRenderTarget(W2, H2);
+    const ids = new Uint8Array(n * 4), depth = new Uint8Array(n * 4);
+    renderer.setRenderTarget(target);
+    usePass('id');
+    renderer.setClearColor(0x000000, 0);
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, W2, H2, ids);
+    usePass('depth');
+    renderer.setClearColor(0xffffff, 1);
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, W2, H2, depth);
+    const normals = new Uint8Array(n * 4);
+    usePass('normal');
+    renderer.setClearColor(0x000000, 0);
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, W2, H2, normals);
+    renderer.setRenderTarget(null);
+    target.dispose();
+
+    const region = new Int32Array(n), z = new Float32Array(n);
+    const span = camera.far - camera.near;
+    let zMin = Infinity, zMax = -Infinity;
+    for (let i = 0, k = 0; i < n; i++, k += 4) {
+      if (ids[k + 3] < 128) { region[i] = -1; continue; }
+      region[i] = ids[k] + ids[k + 1] * 256 + ids[k + 2] * 65536;
+      const d = camera.near + span * (depth[k] * UNPACK[0] + depth[k + 1] * UNPACK[1] + depth[k + 2] * UNPACK[2] + depth[k + 3] * UNPACK[3]);
+      z[i] = d;
+      if (d < zMin) zMin = d;
+      if (d > zMax) zMax = d;
+    }
+    // A depth step counts from 4 cm, so thin plates and shallow insets keep their edges (or 4 samples' worth of
+    // slope, so steep faces don't fill with lines).
+    const sample = (camera.right - camera.left) / W2;
+    const step = Math.max(0.04, sample * 4);
+    const ink = new Uint8Array(n);
+    // A crease: the surface turns by more than 6 degrees between neighbouring samples. Armor has flat face
+    // normals, so shallow slopes meeting (2:1 against 1:1 is 18 degrees, 3:1 against 2:1 is 8) are real edges;
+    // curved block models have smooth normals, which never jump that much from one sample to the next.
+    const CREASE = Math.cos(6 * Math.PI / 180);
+    const turn = (i, j) => {
+      const a = i * 4, b = j * 4;
+      const ax = normals[a] / 127.5 - 1, ay = normals[a + 1] / 127.5 - 1, az = normals[a + 2] / 127.5 - 1;
+      const bx = normals[b] / 127.5 - 1, by = normals[b + 1] / 127.5 - 1, bz = normals[b + 2] / 127.5 - 1;
+      return (ax * bx + ay * by + az * bz) / (Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz) || 1) < CREASE;
+    };
+    const mark = (i, rad) => {
+      const x = i % W2, y = (i - x) / W2;
+      for (let yy = Math.max(0, y - rad); yy <= Math.min(H2 - 1, y + rad); yy++)
+        for (let xx = Math.max(0, x - rad); xx <= Math.min(W2 - 1, x + rad); xx++) ink[yy * W2 + xx] = 1;
+    };
+    for (let y = 0; y < H2; y++)
+      for (let x = 0; x < W2; x++) {
+        const i = y * W2 + x;
+        for (const j of [x + 1 < W2 ? i + 1 : -1, y + 1 < H2 ? i + W2 : -1]) {
+          if (j < 0) continue;
+          const a = region[i], b = region[j];
+          if (a < 0 && b < 0) continue;
+          let rad;
+          if (a < 0 || b < 0) rad = SS;                                   // outline: heavier
+          else if (a !== b || Math.abs(z[i] - z[j]) > step) rad = SS - 1;  // colour change or elevation step
+          else if (turn(i, j)) rad = 0;                                    // crease: a fine line
+          else continue;
+          mark(i, rad); mark(j, rad);
+        }
+      }
+
+    // Down-sample: ink lines over a fill shaded by depth (nearer is lighter), transparent outside the ship.
+    const out = new ImageData(w, h), o = out.data, zr = zMax - zMin || 1;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        let cr = 0, cg = 0, cb = 0, a = 0;
+        for (let sy = 0; sy < SS; sy++)
+          for (let sx = 0; sx < SS; sx++) {
+            const i = (H2 - 1 - (y * SS + sy)) * W2 + x * SS + sx;   // render targets are bottom-up
+            if (ink[i]) { cr += INK_RGB[0]; cg += INK_RGB[1]; cb += INK_RGB[2]; a++; }
+            else if (region[i] >= 0) {
+              const t = 1 - (z[i] - zMin) / zr;
+              cr += FAR_RGB[0] + (NEAR_RGB[0] - FAR_RGB[0]) * t;
+              cg += FAR_RGB[1] + (NEAR_RGB[1] - FAR_RGB[1]) * t;
+              cb += FAR_RGB[2] + (NEAR_RGB[2] - FAR_RGB[2]) * t;
+              a++;
+            }
+          }
+        if (a) { const p = (y * w + x) * 4; o[p] = cr / a; o[p + 1] = cg / a; o[p + 2] = cb / a; o[p + 3] = a * 255 / (SS * SS); }
+      }
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').putImageData(out, 0, 0);
+    return c;
+  }
+
+  // Layout (one scale for the three projections): top view above the side view, front view right of the side
+  // view, and an isometric view in the space right of the top view, so no corner of the sheet is left empty.
+  const L = size.z, W = size.x, H = size.y;
+  const width = 3840, margin = 170, footer = 260, gap = 150, maxHeight = 3000;
+  const scale = Math.min((width - 2 * margin - gap) / (L + W), (maxHeight - 2 * margin - footer - gap) / (W + H));
+  const height = Math.round(2 * margin + footer + gap + (W + H) * scale);
+  const px = v => Math.max(1, Math.round(v * scale));
+  const topRect = { x: margin, y: margin, w: px(L), h: px(W) };
+  const sideRect = { x: margin, y: margin + px(W) + gap, w: px(L), h: px(H) };
+  const frontRect = { x: margin + px(L) + gap, y: sideRect.y, w: px(W), h: px(H) };
+  const isoRect = { x: frontRect.x, y: margin, w: width - margin - frontRect.x, h: px(W) };
+
+  const drawn = [];
+  for (const [view, rect] of [['top', topRect], ['right', sideRect], ['front', frontRect]])
+    drawn.push([drawView(ortho(view).camera, rect.w, rect.h), rect]);
+  if (isoRect.w > 100 && isoRect.h > 100)
+    drawn.push([drawView(tighten(isometric(isoRect.w, isoRect.h), isoRect.w / isoRect.h), isoRect.w, isoRect.h), isoRect]);
+  log(`blueprint: ${groups.length} colour groups, ${regionIds.size} regions (${materials.filter(isArmor).length} armor materials, ${new Set(blockOf.values()).size} blocks), ${width} x ${height}`);
+  const sheet = document.createElement('canvas');
+  sheet.width = width; sheet.height = height;
+  const g = sheet.getContext('2d');
+  g.fillStyle = BG; g.fillRect(0, 0, width, height);
+  // Grid: 1 m, every 5 m stronger (when the lines are far enough apart to read).
+  const step = scale >= 12 ? 1 : scale >= 3 ? 5 : 25;
+  for (let i = 0, x = 0; x < width; i++, x = i * step * scale) {
+    g.strokeStyle = i % 5 ? GRID : GRID_MAJOR; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, height); g.stroke();
+  }
+  for (let i = 0, y = 0; y < height; i++, y = i * step * scale) {
+    g.strokeStyle = i % 5 ? GRID : GRID_MAJOR; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(width, y + 0.5); g.stroke();
+  }
+  for (const [canvas, rect] of drawn) g.drawImage(canvas, rect.x - PAD, rect.y - PAD);
+
+  // Frame, labels and dimensions.
+  g.strokeStyle = INK; g.fillStyle = INK; g.lineWidth = 3;
+  g.strokeRect(40, 40, width - 80, height - 80);
+  g.lineWidth = 1.5;
+  g.strokeRect(52, 52, width - 104, height - 104);
+  const font = (s, w = 500) => `${w} ${s}px "Segoe UI", system-ui, sans-serif`;
+  const label = (text, rect) => { g.font = font(30, 600); g.textAlign = 'left'; g.fillText(text, rect.x, rect.y - 22); };
+  label('TOP', topRect); label('SIDE (STARBOARD)', sideRect); label('FRONT', frontRect);
+  if (drawn.length > 3) label('ISOMETRIC', isoRect);
+  const metres = v => `${v.toFixed(v < 10 ? 2 : 1)} m`;
+  function dimension(x1, y1, x2, y2, text, offset) {
+    // A dimension line parallel to (x1,y1)-(x2,y2), pushed out by offset px, with extension lines and arrows.
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
+    const ax = x1 + nx * offset, ay = y1 + ny * offset, bx = x2 + nx * offset, by = y2 + ny * offset;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(x1 + nx * 8 * Math.sign(offset), y1 + ny * 8 * Math.sign(offset)); g.lineTo(ax + nx * 12 * Math.sign(offset), ay + ny * 12 * Math.sign(offset));
+    g.moveTo(x2 + nx * 8 * Math.sign(offset), y2 + ny * 8 * Math.sign(offset)); g.lineTo(bx + nx * 12 * Math.sign(offset), by + ny * 12 * Math.sign(offset));
+    g.moveTo(ax, ay); g.lineTo(bx, by);
+    g.stroke();
+    for (const [px_, py_, sx, sy] of [[ax, ay, dx / len, dy / len], [bx, by, -dx / len, -dy / len]]) {
+      g.beginPath();
+      g.moveTo(px_, py_);
+      g.lineTo(px_ + sx * 22 + nx * 7, py_ + sy * 22 + ny * 7);
+      g.lineTo(px_ + sx * 22 - nx * 7, py_ + sy * 22 - ny * 7);
+      g.closePath(); g.fill();
+    }
+    g.save();
+    g.translate((ax + bx) / 2 + nx * 26 * Math.sign(offset), (ay + by) / 2 + ny * 26 * Math.sign(offset));
+    let angle = Math.atan2(dy, dx);
+    if (angle > Math.PI / 2 || angle <= -Math.PI / 2) angle += Math.PI;
+    g.rotate(angle);
+    g.font = font(28); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = BG; const tw = g.measureText(text).width; g.fillRect(-tw / 2 - 10, -18, tw + 20, 36);
+    g.fillStyle = INK; g.fillText(text, 0, 0);
+    g.restore();
+  }
+  const bottom = r => r.y + r.h, right = r => r.x + r.w;
+  dimension(sideRect.x, bottom(sideRect), right(sideRect), bottom(sideRect), metres(L), 60);         // length under the side view
+  dimension(right(frontRect), frontRect.y, right(frontRect), bottom(frontRect), metres(H), -60);    // height right of the front view
+  dimension(frontRect.x, bottom(frontRect), right(frontRect), bottom(frontRect), metres(W), 60);    // width under the front view
+
+  // Title block, bottom right: an optional logo cell on the left, then the name (and class) over two columns of
+  // facts. info.date is the whole date line ("Released ..." or "Drawn ...").
+  const logo = info.logo ? await inkImage(info.logo, 250, 130, INK).catch(e => (log(`blueprint: logo failed: ${e}`), null)) : null;
+  const logoW = logo ? 300 : 0;
+  const tbW = 1100 + logoW, tbH = 200, tbX = width - 52 - tbW, tbY = height - 52 - tbH, cx = tbX + logoW;
+  g.fillStyle = BG; g.fillRect(tbX, tbY, tbW, tbH);
+  g.fillStyle = INK; g.lineWidth = 2; g.strokeRect(tbX, tbY, tbW, tbH);
+  g.beginPath(); g.moveTo(cx, tbY + 96); g.lineTo(tbX + tbW, tbY + 96); g.moveTo(cx + 600, tbY + 96); g.lineTo(cx + 600, tbY + tbH);
+  if (logo) { g.moveTo(cx, tbY); g.lineTo(cx, tbY + tbH); }
+  g.stroke();
+  if (logo) g.drawImage(logo, tbX + (logoW - logo.width) / 2, tbY + (tbH - logo.height) / 2);
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  let nameRoom = tbW - logoW - 56;
+  if (info.class) {
+    g.font = font(26, 600); g.textAlign = 'right';
+    const cls = info.class.toUpperCase();
+    g.fillText(cls, tbX + tbW - 28, tbY + 66);
+    nameRoom -= g.measureText(cls).width + 40;
+    g.textAlign = 'left';
+  }
+  g.font = font(58, 700); g.fillText(info.name.toUpperCase(), cx + 28, tbY + 70, nameRoom);
+  g.font = font(26);
+  g.fillText(`${metres(L)} long · ${metres(W)} wide · ${metres(H)} high`, cx + 28, tbY + 140);
+  g.fillText(`${info.blocks.toLocaleString('en')} blocks`, cx + 28, tbY + 178);
+  g.fillText(`Grid ${step} m`, cx + 628, tbY + 140);
+  g.fillText(info.date, cx + 628, tbY + 178);
+  await send('blueprint.png', sheet);
+}
+
+// An image (SVG or PNG) fitted inside w x h px and recoloured to one ink colour, keeping its transparency.
+// SVGs are rasterised at the final size, so they stay sharp.
+async function inkImage(url, w, h, ink) {
+  let src = url, revoke = null;
+  if (url.endsWith('.svg')) {
+    const doc = new DOMParser().parseFromString(await (await fetch(url)).text(), 'image/svg+xml');
+    const svg = doc.documentElement, vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    const aspect = vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? vb[2] / vb[3] : 1;
+    const s = Math.min(w / aspect, h);
+    svg.setAttribute('width', Math.round(s * aspect)); svg.setAttribute('height', Math.round(s));
+    src = revoke = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+  }
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  if (revoke) URL.revokeObjectURL(revoke);
+  const s = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0, c.width, c.height);
+  x.globalCompositeOperation = 'source-in';
+  x.fillStyle = ink; x.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+</script>
+</body>
+</html>

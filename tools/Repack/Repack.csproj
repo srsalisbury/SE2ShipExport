@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Makes a full-detail .glb small enough for a website: the same meshes and texture sizes, with fully opaque
+       PNG textures stored as high-quality JPEG. tools\repack-web.cmd "ship.glb" [out.glb], quality option as in Program.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>repack-web</AssemblyName>
+  </PropertyGroup>
+
+</Project>
