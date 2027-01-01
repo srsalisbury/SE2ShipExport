@@ -5,58 +5,68 @@ using Avalonia.Media;
 
 namespace SE2ShipExport.Game;
 
-/// <summary>The "Shift+Minus exports this ship" line shown for a few seconds on getting into a ship. UI thread, except Show.</summary>
+/// <summary>The "Press Shift+Minus to export this ship" line shown for a few seconds on getting into a ship. UI thread, except Show.</summary>
 internal sealed class HintOverlay
 {
     private const double TopFraction = 0.14;   // of the window height
+    private const double FontSize = 20;
+
+    /// <summary>A longer frame counts as this long, or it would skip the hint.</summary>
+    private const double LongestFrame = 0.1;   // seconds
 
     private static string? _requested;         // the key to name, set by the scene thread
 
     private readonly HintFade _fade = new();
-    private readonly TextBlock _key;
+    private readonly TextBlock _key = new() { FontSize = FontSize, FontWeight = FontWeight.Bold, Foreground = Theme.Accent };
     private readonly Border _box;
-    private double _last;
+    private double _lastUpdate;
 
     /// <summary>Any thread: shows the hint, naming <paramref name="key"/>.</summary>
     public static void Show(string key) => Interlocked.Exchange(ref _requested, key);
 
     /// <summary>There is something to draw.</summary>
-    public bool Active => _fade.Active || Volatile.Read(ref _requested) != null;
+    public bool IsActive => _fade.IsActive || Volatile.Read(ref _requested) != null;
 
-    public HintOverlay(Canvas root, IBrush panel, IBrush text, IBrush accent)
+    public HintOverlay(Canvas root)
     {
-        _key = new TextBlock { FontSize = 20, FontWeight = FontWeight.Bold, Foreground = accent };
-        var line = new StackPanel { Orientation = Orientation.Horizontal };
-        line.Children.Add(new TextBlock { Text = "Press ", FontSize = 20, Foreground = text });
-        line.Children.Add(_key);
-        line.Children.Add(new TextBlock { Text = " to export this ship", FontSize = 20, Foreground = text });
+        var line = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children =
+            {
+                new TextBlock { Text = "Press ", FontSize = FontSize, Foreground = Theme.Text },
+                _key,
+                new TextBlock { Text = " to export this ship", FontSize = FontSize, Foreground = Theme.Text },
+            },
+        };
         _box = new Border
         {
-            Background = panel, CornerRadius = new CornerRadius(6), Padding = new Thickness(18, 10), Child = line,
+            Background = Theme.Panel, CornerRadius = new CornerRadius(6), Padding = new Thickness(18, 10), Child = line,
             IsHitTestVisible = false, IsVisible = false,
         };
         root.Children.Add(_box);
     }
 
-    /// <param name="visible">False while a menu hides the overlay: the hint then waits, so it is not missed.</param>
-    public void Update(Size window, double now, bool visible)
+    /// <param name="now">Seconds, any clock.</param>
+    /// <param name="isVisible">False while a menu hides the overlay: the hint then waits, so it is not missed.</param>
+    public void Update(Size window, double now, bool isVisible)
     {
-        double step = Math.Min(now - _last, 0.1);   // a long frame must not skip the hint
-        _last = now;
-        if (!visible)
+        double elapsed = Math.Min(now - _lastUpdate, LongestFrame);
+        _lastUpdate = now;
+        if (!isVisible)
             return;
         if (Interlocked.Exchange(ref _requested, null) is { } key)
         {
             _key.Text = key;
             _fade.Start();
         }
-        if (_fade.Active)
+        if (_fade.IsActive)
         {
-            _box.Opacity = _fade.Advance(step);
+            _box.Opacity = _fade.Advance(elapsed);
             _box.Measure(Size.Infinity);
             Canvas.SetLeft(_box, (window.Width - _box.DesiredSize.Width) / 2);
             Canvas.SetTop(_box, window.Height * TopFraction);
         }
-        _box.IsVisible = _fade.Active;
+        _box.IsVisible = _fade.IsActive;
     }
 }

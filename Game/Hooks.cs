@@ -13,7 +13,7 @@ namespace SE2ShipExport.Game;
 [FeatureDeclarations]
 internal static class Hooks
 {
-    public static Feature Main = null!, Export = null!, Armor = null!, Progress = null!, Lights = null!;
+    public static Feature Main = null!, Export = null!, Armor = null!, Progress = null!, Lights = null!, Construction = null!;
 
     public static void Declare()
     {
@@ -34,8 +34,8 @@ internal static class Hooks
         Armor = Feature.Define("Export armor", f =>
         {
             Type collector = typeof(Keen.Game2.Simulation.WorldObjects.CubeGrids.Armors.ArmorCollectorComponent);
-            ArmorReader.SectorDataField = f.NeedField(collector, "_sectorData");
-            ArmorReader.GeometryField = f.NeedField(collector.GetNestedType("SectorData", System.Reflection.BindingFlags.NonPublic), "GeometryData");
+            ArmorCapture.SectorDataField = f.NeedField(collector, "_sectorData");
+            ArmorCapture.GeometryField = f.NeedField(collector.GetNestedType("SectorData", System.Reflection.BindingFlags.NonPublic), "GeometryData");
             f.NeedMethod(typeof(Keen.VRage.Game.Client.Armor.Systems.ArmorRenderSector), "ProcessGeometry");
         }, Export);
         // The export key hint and the progress cards on the right of the screen (Avalonia overlay, UI thread). Its own feature: if the
@@ -49,5 +49,8 @@ internal static class Hooks
             f.NeedField(typeof(Keen.Game2.Client.WorldObjects.CubeBlocks.Render.BlockMaterialSwapperComponent), "_definition");
             f.NeedProperty(typeof(Keen.Game2.Client.WorldObjects.Shared.Render.Lights.LightRenderComponent), "HasLight");
         }, Export);
+        // Unfinished blocks in the game's construction colour; without it they keep their own paint.
+        Construction = Feature.Define("Export construction colour", f =>
+            f.NeedField(typeof(Keen.Game2.Client.WorldObjects.CubeBlocks.Render.BlockRenderComponent), "_configuration"), Export);
     }
 }

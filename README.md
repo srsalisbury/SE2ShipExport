@@ -68,9 +68,11 @@ and paste this, with the quotes and your own folder:
 
 1. Load a single-player world and sit in the ship's cockpit. A line at the top of the screen names the export key and
    fades out after a few seconds.
-2. Press **Shift+Minus**. The ship is copied at that moment, so you can leave or fly on right away.
-3. A card on the right of the screen shows the progress and turns green when the files are saved. You can export more
-   ships meanwhile: up to 4 wait in line.
+2. Press **Shift+Minus**. The ship is copied over the next moments, a little per frame so the game keeps running
+   smoothly. You can fly on right away.
+3. A card on the right of the screen shows the progress. The 3D models are saved first; the card then says so while the
+   pictures are made in the background, and turns green when everything is done. You can export more ships meanwhile: up
+   to 4 wait in line.
 4. Open `Documents\SE2ShipExport\<ship>_<time>\`:
 
 | File or folder | What it is |
@@ -140,6 +142,8 @@ To change it, create `keys.json` next to `SE2ShipExport.dll`: `{"export": "Shift
   the rest; its log says which. Last checked against game version 4.1.1.97.
 - Not exported: damage, grime and scratches on armor, flames and other particles. Moving parts are frozen in the pose
   they had.
+- A `.glb` file can hold at most 4 GB. A ship that needs more gets no full `.glb`, and the card says so; the OBJ has no
+  such limit. Above about 2 GB, browsers can't open the full `.glb`: the pictures are then made from the lighter one.
 - Only the visible armor faces are exported, so the hull is a shell. Close it up before 3D printing.
 
 ## If something goes wrong
@@ -174,14 +178,19 @@ environment variable `SE2SHOTS_GLB` to an exported `.glb`, and `SE2SHOTS_OUT` to
 
 | Folder | What is in it |
 | --- | --- |
-| `*.cs` | The plugin's own logic: armor meshes, textures, paint, and the OBJ and glTF writers. No game code, so it is unit tested. |
 | `Game\` | Everything that touches the game. Start with `Hooks.cs` (every feature and the game members it needs), then `ExportController.cs`. |
+| `Model\`, `Textures\`, `Armor\`, `Writers\`, `Pictures\`, `Progress\`, `Common\` | The plugin's own logic. No game code, so it is unit tested. |
 | `web\` | The viewer, the page that draws the pictures and the blueprint (`shots.html`), and three.js. |
-| `tools\` | The launcher, the local viewer, and the blueprint and website tools. |
+| `tools\` | The launcher, the local viewer, the blueprint and website tools, and `Bench\` (below). |
 | `SE2Core\` | Shared plugin code from Keen's prototype toolkit. Not edited here. |
+| `docs\architecture.md` | How an export runs, the rules the code keeps, and recipes for common changes. **Read this before changing anything.** |
 | `docs\designs\` | The original plan and research notes. They are history: the code and this file are current. |
 
 After a game update, most fixes are in `Game\`.
+
+`tools\Bench\` times an export without the game running, on ships built from the game's own models and textures, and
+checks that two exports hold the same model. Its usage is at the top of `Program.cs`. Textures are decoded on the graphics
+card where it can (any Direct3D 11 card), else on the processor; `SE2_NO_GPU=1` makes the benchmark use the processor.
 
 ## Licence
 

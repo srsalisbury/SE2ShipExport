@@ -7,14 +7,12 @@
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>redraw-blueprint</AssemblyName>
     <RootNamespace>SE2ShipExport</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\ShotRenderer.cs" Link="Plugin\ShotRenderer.cs" />
-    <Compile Include="..\..\BlueprintSettings.cs" Link="Plugin\BlueprintSettings.cs" />
+    <Compile Include="..\..\Pictures\*.cs" Link="Plugin\%(Filename).cs" />
   </ItemGroup>
 
 </Project>

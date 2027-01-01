@@ -8,54 +8,50 @@ using SE2Core;
 namespace SE2ShipExport.Game;
 
 /// <summary>
-/// A game material (its definition Guid, from the model's MaterialAssignments) to its texture files: the
-/// PBRMaterialDefinition's colour-metal and extensions textures, read as raw DDS bytes. Background thread:
-/// read-only lookups of loaded definitions and content files.
+/// Finds the texture files of a game material and reads them as raw DDS bytes. Export thread: read-only lookups of loaded
+/// definitions and content files.
 /// </summary>
 internal static class MaterialSource
 {
-    public static MaterialTextures? Get(string key)
+    private const string ColorMetalSuffix = "_cm";
+
+    /// <param name="materialKey">
+    /// The material definition's Guid, from the model's MaterialAssignments, or a glowing one's (<see cref="LightGlow.Key"/>).
+    /// </param>
+    /// <returns>Null when the game has no such PBR material: it is exported grey.</returns>
+    public static MaterialTextures? Get(string materialKey)
     {
-        if (!Guid.TryParse(LightGlow.Parse(key, out var glow), out Guid id))
+        if (!Guid.TryParse(LightGlow.Parse(materialKey, out var glow), out Guid id))
             return null;
         DefinitionManager definitions = Singleton<DefinitionManager>.Instance;
-        if (!definitions.TryGetDefinition<PBRMaterialDefinition>(id, out PBRMaterialDefinition? def))
-        {
-            string kind = definitions.TryGetDefinition(id, out Definition? other) ? other.GetType().Name : "no definition";
-            Log.Write($"Export: material {id} is not a PBR material ({kind}): exported grey");
-            return null;
-        }
-        return FromDefinition(def, "material_" + key[..8], withNormalRoughness: true) with { Glow = glow };
+        if (definitions.TryGetDefinition<PBRMaterialDefinition>(id, out PBRMaterialDefinition? material))
+            return TexturesOf(material, "material_" + materialKey[..8]) with { Glow = glow };
+        string kind = definitions.TryGetDefinition(id, out Definition? other) ? other.GetType().Name : "no definition";
+        Log.Write($"Export: material {id} is not a PBR material ({kind}): exported grey");
+        return null;
     }
 
-    /// <summary>A PBR material's colour-metal and extensions textures (also used for armor's parallax materials).</summary>
-    public static MaterialTextures FromDefinition(PBRMaterialDefinition def, string fallbackName, bool withNormalRoughness = false)
+    /// <summary>A block's or an armor tile's textures.</summary>
+    /// <param name="fallbackName">For a material without a colour texture to name it after.</param>
+    public static MaterialTextures TexturesOf(PBRMaterialDefinition material, string fallbackName)
     {
-        ContentCache cache = Singleton<FileSystem>.Instance.ContentCache;
-        byte[]? cm = null, ext = null, nr = null;
-        string? name = null;
-        if (def.ColorMetalTexture is { } cmHandle)
-            cm = Read(cache, cmHandle, out name);
-        if (def.ExtensionsTexture is { } extHandle)
-            ext = Read(cache, extHandle, out _);
-        byte[]? displacement = null;
-        if (withNormalRoughness && def is PBRParallaxMaterialDefinition parallax && parallax.DisplacementTexture is { } dHandle)
-            displacement = Read(cache, dHandle, out _);
-        if (withNormalRoughness && def.NormalRoughnessTexture is { } nrHandle)
-            nr = Read(cache, nrHandle, out _);
-        if (cm == null)
+        byte[]? colorMetal = Read(material.ColorMetalTexture, out string? name);
+        if (colorMetal == null)
             Log.Write($"Export: material {fallbackName} has no readable colour texture: exported grey");
-        if (name != null && name.EndsWith("_cm", StringComparison.OrdinalIgnoreCase))
-            name = name[..^3];
-        return new MaterialTextures(name ?? fallbackName, cm, ext, nr, displacement);
+        if (name?.EndsWith(ColorMetalSuffix, StringComparison.OrdinalIgnoreCase) == true)
+            name = name[..^ColorMetalSuffix.Length];
+        return new MaterialTextures(name ?? fallbackName, colorMetal, Read(material.ExtensionsTexture, out _),
+            Read(material.NormalRoughnessTexture, out _), Read((material as PBRParallaxMaterialDefinition)?.DisplacementTexture, out _));
     }
 
-    private static byte[]? Read(ContentCache cache, ResourceHandle handle, out string? name)
+    /// <param name="name">The file's name without extension, or null when the material has no such texture.</param>
+    private static byte[]? Read(ResourceHandle? texture, out string? name)
     {
         name = null;
-        if (!cache.TryTranslateResourceHandle(handle, out FileHandle file))
+        if (texture is not { } handle || !Singleton<FileSystem>.Instance.ContentCache.TryTranslateResourceHandle(handle, out FileHandle file))
             return null;
         name = Path.GetFileNameWithoutExtension(file.Path);
-        return ModelLoader.ReadAll(file);
+        using Stream content = file.OpenRead();
+        return Dds.ReadSmall(content, TextureLimits.BlockSize);   // enough for armor too: a tile is at most half its pattern
     }
 }

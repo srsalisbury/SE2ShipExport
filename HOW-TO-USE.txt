@@ -13,7 +13,8 @@ SE2SHIPEXPORT - HOW TO USE
 
 3. EXPORT A SHIP
    Load a single-player world and sit in a ship's cockpit. The export key is shown for a few seconds.
-   Press it. A card on the right of the screen turns green when the files are saved.
+   Press it. A card on the right of the screen shows the progress: first the 3D models are saved, then the
+   pictures are made in the background. It turns green when everything is done.
    They are in Documents\SE2ShipExport\<ship>_<time>\
 
 CONTROLS

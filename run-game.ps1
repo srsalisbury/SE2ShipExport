@@ -38,15 +38,15 @@ if (Get-Process SpaceEngineers2 -ErrorAction SilentlyContinue) {
 }
 
 if (-not $NoBuild) {
-    dotnet build $repo -c Debug "-p:Game2Dir=$gameDir" --nologo -v q
+    dotnet build $repo -c Release "-p:Game2Dir=$gameDir" --nologo -v q
     if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 }
 
-$built = Join-Path $repo "bin\Debug\$name.dll"
+$built = Join-Path $repo "bin\Release\$name.dll"
 if (-not (Test-Path $built)) { throw "No build output at $built" }
 New-Item -ItemType Directory -Force $deployDir | Out-Null
-Copy-Item (Join-Path $repo "bin\Debug\*.dll") $deployDir -Force   # plugin + 0Harmony.dll
-Copy-Item (Join-Path $repo "bin\Debug\*.pdb") $deployDir -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $repo "bin\Release\*.dll") $deployDir -Force   # plugin + 0Harmony.dll
+Copy-Item (Join-Path $repo "bin\Release\*.pdb") $deployDir -Force -ErrorAction SilentlyContinue
 # viewer, shots page, three.js (read at export time): replaced whole, so files removed from web\ don't linger
 $deployWeb = Join-Path $deployDir "web"
 if (Test-Path $deployWeb) { Remove-Item $deployWeb -Recurse -Force }

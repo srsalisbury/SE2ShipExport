@@ -1,64 +1,68 @@
 using Keen.Game2.Client.WorldObjects.CubeBlocks.Render;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Models;
-using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Components;
+using Keen.VRage.Core.Render.Materials;
 using Keen.VRage.DCS.Components;
 using Keen.VRage.Game.Components.Models;
 using Keen.VRage.Library.Utils;
 using SE2Core;
-using NVector4 = System.Numerics.Vector4;
 
 namespace SE2ShipExport.Game;
 
-/// <summary>A block's look at its current build progress: the model to use, part changes, construction colour.</summary>
-internal readonly record struct BlockStage(ResourceHandle Model, StageChanges? Changes, bool UnderConstruction);
+/// <summary>A block's look at its current build progress.</summary>
+/// <param name="Model">The model to show.</param>
+/// <param name="Changes">What to hide or recolour on it.</param>
+/// <param name="IsUnderConstruction">It is still drawn in the construction colour.</param>
+internal readonly record struct BlockStage(ResourceHandle Model, StageChanges Changes, bool IsUnderConstruction)
+{
+    public static BlockStage Finished(BlockModelComponent block) => new(block.Model, StageChanges.None, false);
+}
 
 /// <summary>
-/// Works out what the game's BlockModelRenderer draws for a partly built block (engine thread): the stage model
-/// (BlockModelComponentDefinition.QueryChanges from no previous stage, as when a block first appears), the parts
-/// the stages up to now hide or recolour, and whether it is still drawn in construction colour. Damage-only
-/// changes and fractured / damaged models are skipped on purpose.
+/// Works out what the game's BlockModelRenderer draws for a partly built block: the stage model
+/// (BlockModelComponentDefinition.QueryChanges from no previous stage, as when a block first appears) and the parts
+/// the stages up to now hide or recolour. Damage-only changes and fractured / damaged models are skipped on purpose.
+/// Client scene thread.
 /// </summary>
 internal static class StageReader
 {
-    private static readonly List<PartStateChange> Changes = new();
+    private static readonly List<PartStateChange> PartChanges = [];   // reused: this runs for every block
 
     public static BlockStage Read(CubeBlockComponent block, BlockModelComponent model)
     {
-        BlockModelComponentDefinition def = model.Definition;
-        if (def.BuildStagesCount == 0)
-            return new BlockStage(model.Model, null, false);
-        Changes.Clear();
-        var (newModel, stage, _) = def.QueryChanges(block.Definition, null, block.BuildProgress, Changes);
-        Changes.RemoveAll(c => c.ApplyOnlyWhenDamaged);
+        BlockModelComponentDefinition definition = model.Definition;
+        if (definition.BuildStagesCount == 0)
+            return BlockStage.Finished(model);
+        PartChanges.Clear();
+        var (stageModel, stage, _) = definition.QueryChanges(block.Definition, null, block.BuildProgress, PartChanges);
+        PartChanges.RemoveAll(change => change.ApplyOnlyWhenDamaged);
 
         var hidden = new HashSet<StringId>();
-        BlockModelComponentDefinition.GatherHiddenModelParts(Changes, hidden);
-        var materials = new Dictionary<StringId, Keen.VRage.Core.Render.Materials.MaterialDefinition>();
-        BlockModelComponentDefinition.GatherMaterialChanges(Changes, materials);
+        BlockModelComponentDefinition.GatherHiddenModelParts(PartChanges, hidden);
+        var materials = new Dictionary<StringId, MaterialDefinition>();
+        BlockModelComponentDefinition.GatherMaterialChanges(PartChanges, materials);
         var changes = new StageChanges(
-            hidden.Select(h => h.ToString()).ToHashSet(StringComparer.Ordinal),
-            materials.ToDictionary(m => m.Key.ToString(), m => m.Value.Guid.ToString(), StringComparer.Ordinal));
+            hidden.Select(part => part.ToString()).ToHashSet(StringComparer.Ordinal),
+            materials.ToDictionary(change => change.Key.ToString(), change => change.Value.Guid.ToString(), StringComparer.Ordinal));
 
-        ResourceHandle handle = newModel is { } stageModel ? stageModel : model.Model;
-        return new BlockStage(handle, changes.IsEmpty ? null : changes, stage < def.BuildStagesCount - 1);
+        ResourceHandle shown = stageModel is { } handle ? handle : model.Model;
+        return new BlockStage(shown, changes, IsUnderConstruction: stage < definition.BuildStagesCount - 1);
     }
 
     /// <summary>
-    /// The construction colour (ColorHSV values) from the block's render configuration, or null when there is
+    /// The construction colour from the block's render configuration, or null when there is
     /// none: the game then keeps the block's own colour (still over the whole texture).
     /// </summary>
-    public static NVector4? ConstructionColour(Entity blockEntity)
+    public static Paint? ConstructionColor(Entity block)
     {
+        if (!Hooks.Construction.On)
+            return null;
         try
         {
-            if (blockEntity.TryGet<BlockRenderComponent>() is { } render
-                && Bind.ReadAs<BlockRenderConfiguration>(render, "_configuration") is { ConstructionColorOverride: { } c })
-            {
-                var hsv = c.ToHSV();
-                return new NVector4(hsv.Values.X, hsv.Values.Y, hsv.Values.Z, hsv.Values.W);
-            }
+            if (block.TryGet<BlockRenderComponent>() is { } render
+                && Bind.ReadAs<BlockRenderConfiguration>(render, "_configuration") is { ConstructionColorOverride: { } color })
+                return color.ToHSV().ToPaint();
         }
         catch (Exception ex)
         {

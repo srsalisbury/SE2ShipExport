@@ -5,89 +5,87 @@ using SE2Core;
 namespace SE2ShipExport.Game;
 
 /// <summary>
-/// A keyboard shortcut, optionally with Shift ("Shift+Keyboard::U"). Shortcuts are read from keys.json next
-/// to the DLL: {"export": "Shift+Keyboard::P"}.
+/// A keyboard shortcut, optionally with Shift ("Shift+Keyboard::U"). Players change them in keys.json next to the DLL:
+/// {"export": "Shift+Keyboard::P"}.
 /// </summary>
 internal sealed class Shortcut
 {
-    public readonly bool Shift;
-    public readonly DigitalInput Key;
-    public readonly string Label; // "Shift+O"
+    private const string ShiftPrefix = "Shift+", KeyboardPrefix = "Keyboard::", OemPrefix = "Oem";
+
+    private static readonly Lazy<Dictionary<string, string>> Overrides = new(LoadOverrides);
+
+    private readonly bool _withShift;
+    private readonly DigitalInput _key;
     private bool _wasDown;
 
-    private Shortcut(bool shift, DigitalInput key, string label)
+    private Shortcut(bool withShift, DigitalInput key, string label)
     {
-        Shift = shift;
-        Key = key;
+        _withShift = withShift;
+        _key = key;
         Label = label;
     }
 
-    /// <summary>True on the frame the combination becomes pressed.</summary>
-    public bool Pressed(IInputDevice keyboard)
-    {
-        bool down = keyboard.GetDigitalState(Key) && (!Shift || keyboard.GetDigitalState(KeyboardInputs.Shift));
-        bool pressed = down && !_wasDown;
-        _wasDown = down;
-        return pressed;
-    }
+    /// <summary>The shortcut as a player reads it: "Shift+Minus".</summary>
+    public string Label { get; }
 
-    private static Dictionary<string, string>? _overrides;
-
-    public static Shortcut Get(string id, string defaultSpec)
+    /// <summary>The shortcut of an action: the one in keys.json, else <paramref name="defaultKeys"/>.</summary>
+    public static Shortcut Get(string action, string defaultKeys)
     {
-        _overrides ??= LoadOverrides();
-        string spec = _overrides.TryGetValue(id, out string? o) && o.Length > 0 ? o : defaultSpec;
-        if (!TryParse(spec, out Shortcut? s))
+        string keys = Overrides.Value.GetValueOrDefault(action, defaultKeys);
+        Shortcut? shortcut = Parse(keys);
+        if (shortcut == null)
         {
-            Log.Write($"Keys: {id} = \"{spec}\" is not a valid key - using {defaultSpec}");
-            TryParse(defaultSpec, out s);
+            Log.Write($"Keys: {action} = \"{keys}\" is not a valid key - using {defaultKeys}");
+            shortcut = Parse(defaultKeys) ?? throw new ArgumentException($"\"{defaultKeys}\" is not a valid key", nameof(defaultKeys));
         }
-        Log.Write($"Keys: {id} = {s!.Label}");
-        return s;
+        Log.Write($"Keys: {action} = {shortcut.Label}");
+        return shortcut;
     }
 
-    private static bool TryParse(string spec, out Shortcut? shortcut)
+    /// <summary>Call every frame: true on the one in which the combination goes down.</summary>
+    public bool WasPressed(IInputDevice keyboard)
     {
-        shortcut = null;
-        string rest = spec.Trim();
-        bool shift = false;
-        if (rest.StartsWith("Shift+", StringComparison.OrdinalIgnoreCase))
-        {
-            shift = true;
-            rest = rest[6..].Trim();
-        }
-        if (!rest.StartsWith("Keyboard::", StringComparison.Ordinal))
-            rest = "Keyboard::" + rest;
-        if (KeyboardInputs.TryGetInputFromName(rest) is not InputId key || key.Type != InputType.Digital)
-            return false;
-        string name = rest["Keyboard::".Length..];
-        if (name.StartsWith("Oem", StringComparison.Ordinal))
-            name = name[3..];   // "OemMinus" is the Minus key to a player
-        string label = (shift ? "Shift+" : "") + name;
-        shortcut = new Shortcut(shift, new DigitalInput(key), label);
-        return true;
+        bool isDown = keyboard.GetDigitalState(_key) && (!_withShift || keyboard.GetDigitalState(KeyboardInputs.Shift));
+        bool isNew = isDown && !_wasDown;
+        _wasDown = isDown;
+        return isNew;
     }
 
+    private static Shortcut? Parse(string keys)
+    {
+        string name = keys.Trim();
+        bool withShift = name.StartsWith(ShiftPrefix, StringComparison.OrdinalIgnoreCase);
+        if (withShift)
+            name = name[ShiftPrefix.Length..].Trim();
+        if (name.StartsWith(KeyboardPrefix, StringComparison.Ordinal))
+            name = name[KeyboardPrefix.Length..];
+        if (KeyboardInputs.TryGetInputFromName(KeyboardPrefix + name) is not InputId key || key.Type != InputType.Digital)
+            return null;
+        if (name.StartsWith(OemPrefix, StringComparison.Ordinal))
+            name = name[OemPrefix.Length..];   // "OemMinus" is the Minus key to a player
+        return new Shortcut(withShift, new DigitalInput(key), (withShift ? ShiftPrefix : "") + name);
+    }
+
+    /// <summary>Action to keys, from keys.json; empty when there is none.</summary>
     private static Dictionary<string, string> LoadOverrides()
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
-            string folder = Path.GetDirectoryName(typeof(Shortcut).Assembly.Location) ?? ".";
-            string path = Path.Combine(folder, "keys.json");
-            if (File.Exists(path))
-            {
-                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path),
-                    new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-                foreach (JsonProperty p in doc.RootElement.EnumerateObject())
-                    if (p.Value.ValueKind == JsonValueKind.String)
-                        map[p.Name] = p.Value.GetString()!;
-            }
+            string file = Path.Combine(Path.GetDirectoryName(typeof(Shortcut).Assembly.Location) ?? ".", "keys.json");
+            if (!File.Exists(file))
+                return [];
+            using JsonDocument json = JsonDocument.Parse(File.ReadAllText(file),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            var overrides = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (JsonProperty entry in json.RootElement.EnumerateObject())
+                if (entry.Value.ValueKind == JsonValueKind.String && entry.Value.GetString() is { Length: > 0 } keys)
+                    overrides[entry.Name] = keys;   // an action listed twice: the last one counts
+            return overrides;
         }
         catch (Exception ex)
         {
             Log.Write($"Keys: keys.json unreadable, using defaults ({ex.Message})");
+            return [];
         }
-        return map;
     }
 }

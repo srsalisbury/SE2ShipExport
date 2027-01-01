@@ -10,45 +10,49 @@ using NVector3 = System.Numerics.Vector3;
 
 namespace SE2ShipExport.Game;
 
-/// <summary>A light block as the player set it: colour, brightness, cone, and the glowing parts the game recolours.</summary>
+/// <summary>A light block as the player set it, in the game's units.</summary>
 /// <param name="Srgb">The light colour (sRGB, 0-1), as the glowing parts show it.</param>
 /// <param name="Linear">The light colour (linear), for the light itself.</param>
+/// <param name="SpotAngle">Null for a light that shines all around.</param>
 /// <param name="GlowParts">Mesh part name to its glow material Guid (the parts the game swaps while the light is on).</param>
-internal sealed record LightRead(NVector3 Srgb, NVector3 Linear, float Brightness, float RangeMultiplier, float? SpotAngle,
-    bool On, IReadOnlyDictionary<string, string> GlowParts);
+internal sealed record LightSettings(NVector3 Srgb, NVector3 Linear, float Brightness, float RangeMultiplier, float? SpotAngle,
+    bool IsOn, IReadOnlyDictionary<string, string> GlowParts)
+{
+    /// <summary>Mesh part name to the material key that glows in the light's colour.</summary>
+    public IEnumerable<KeyValuePair<string, string>> GlowingMaterials() =>
+        GlowParts.Select(part => KeyValuePair.Create(part.Key, LightGlow.Key(part.Value, Srgb)));
+}
 
 /// <summary>
-/// Reads a light block on the engine thread. The light's colour and brightness are on its LightComponent
+/// Reads a light block. The light's colour and brightness are on its LightComponent
 /// (SpotLightComponent / PointLightComponent); while the block works, the client's BlockMaterialSwapperComponent
 /// swaps the glowing parts to PBREmissive materials tinted with that colour (ColoringMaterialSwapperComponent),
-/// and the LightRenderComponent has a light in the scene. Damage, flicker and blink are ignored.
+/// and the LightRenderComponent has a light in the scene. Damage, flicker and blink are ignored. Client scene thread.
 /// </summary>
 internal static class LightReader
 {
-    public static LightRead? Read(Entity block)
+    /// <summary>Null when the block has no light.</summary>
+    public static LightSettings? Read(Entity block)
     {
         LightComponent? light = (LightComponent?)block.TryGet<SpotLightComponent>() ?? block.TryGet<PointLightComponent>();
         if (light == null)
             return null;
-        var c = light.LightColor;
-        var linear = new NVector3(c.R, c.G, c.B);
-        var s = c.ToSRGB();
-        var srgb = new NVector3(s.R / 255f, s.G / 255f, s.B / 255f);
-        float? spot = light is SpotLightComponent sl ? sl.Definition.OuterAngle : null;
-
-        bool on = true;
-        var glow = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (Component comp in block.Components)
+        bool isOn = true;
+        var glowParts = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (Component component in block.Components)
         {
-            // The client's light: present (HasLight) only while the block works. Unreadable: assume on.
-            if (comp is LightRenderComponent render && Bind.ReadAs<bool?>(render, "HasLight") is { } has)
-                on = has;
-            if (comp is BlockMaterialSwapperComponent swapper
-                && Bind.ReadAs<BlockMaterialSwapperDefinition>(swapper, "_definition") is { } def)
-                foreach (var (part, material) in def.WorkingReplacementsMeshParts)
+            // The client's light is there only while the block works. Unreadable: assume it does.
+            if (component is LightRenderComponent render && Bind.ReadAs<bool?>(render, "HasLight") is { } hasLight)
+                isOn = hasLight;
+            if (component is BlockMaterialSwapperComponent swapper
+                && Bind.ReadAs<BlockMaterialSwapperDefinition>(swapper, "_definition") is { } definition)
+                foreach (var (part, material) in definition.WorkingReplacementsMeshParts)
                     if (material is PBREmissiveMaterialDefinition)
-                        glow[part.ToString()] = material.Guid.ToString();
+                        glowParts[part.ToString()] = material.Guid.ToString();
         }
-        return new LightRead(srgb, linear, light.LightBrightness, light.Definition.FalloffRangeMultiplier, spot, on, glow);
+        var linear = light.LightColor;
+        var srgb = linear.ToSRGB();   // bytes
+        return new LightSettings(new NVector3(srgb.R, srgb.G, srgb.B) / 255f, new NVector3(linear.R, linear.G, linear.B),
+            light.LightBrightness, light.Definition.FalloffRangeMultiplier, (light as SpotLightComponent)?.Definition.OuterAngle, isOn, glowParts);
     }
 }

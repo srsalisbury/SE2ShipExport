@@ -1,0 +1,16 @@
+<Project>
+  <!-- The plugin's plain C# files: everything that doesn't touch the game. The tests and the benchmark compile them
+       directly, so they need neither the plugin nor a running game. A new folder needs a line here. -->
+  <PropertyGroup>
+    <PluginFolder>$(MSBuildThisFileDirectory)</PluginFolder>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(PluginFolder)Common\*.cs" Link="Plugin\Common\%(Filename).cs" />
+    <Compile Include="$(PluginFolder)Model\*.cs" Link="Plugin\Model\%(Filename).cs" />
+    <Compile Include="$(PluginFolder)Textures\*.cs" Link="Plugin\Textures\%(Filename).cs" />
+    <Compile Include="$(PluginFolder)Armor\*.cs" Link="Plugin\Armor\%(Filename).cs" />
+    <Compile Include="$(PluginFolder)Writers\*.cs" Link="Plugin\Writers\%(Filename).cs" />
+    <Compile Include="$(PluginFolder)Pictures\*.cs" Link="Plugin\Pictures\%(Filename).cs" />
+    <Compile Include="$(PluginFolder)Progress\*.cs" Link="Plugin\Progress\%(Filename).cs" />
+  </ItemGroup>
+</Project>
