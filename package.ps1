@@ -4,12 +4,12 @@
 #   tools\viewer-latest.cmd/.ps1, HOW-TO-USE.txt, README.md, LICENSE, THIRD-PARTY-NOTICES.md, using-the-exports.md,
 #   built-for.txt (the game build it was compiled against - the launcher won't pick an older one)
 # Output: dist\SE2ShipExport_v<version>.zip
-param([string]$Version = "1.0.0")
+param([string]$Version = "1.1.0")
 $ErrorActionPreference = "Stop"
 $repo = $PSScriptRoot
 $name = "SE2ShipExport"
 
-dotnet build $repo -c Release --nologo -v q
+dotnet build $repo -c Release "-p:Version=$Version" --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
 
 $dist = Join-Path $repo "dist"
